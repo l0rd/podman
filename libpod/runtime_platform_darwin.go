@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.podman.io/image/v5/types"
+	"go.podman.io/storage"
 	"golang.org/x/sys/unix"
 )
 
@@ -58,5 +59,19 @@ func readUptime() (time.Duration, error) {
 func setPlatformImageContext(sys *types.SystemContext) {
 	if sys.OSChoice == "" {
 		sys.OSChoice = "linux"
+	}
+}
+
+// defaultGraphDriver stores image layers as ext4 disk images, which are
+// attached to the microVM of each container.
+const defaultGraphDriver = "ext4img"
+
+// setPlatformStorageDefaults selects the graph driver if nothing else does.
+// It is named explicitly, rather than left to c/storage, because a store may
+// also hold a vfs driver: c/storage never picks an existing one by itself, and
+// refuses to choose between several.
+func setPlatformStorageDefaults(opts *storage.StoreOptions) {
+	if opts.GraphDriverName == "" {
+		opts.GraphDriverName = defaultGraphDriver
 	}
 }
