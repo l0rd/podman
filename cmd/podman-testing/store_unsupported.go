@@ -1,4 +1,4 @@
-//go:build !(linux || freebsd) || remote
+//go:build !(linux || freebsd || darwin) || remote
 
 package main
 

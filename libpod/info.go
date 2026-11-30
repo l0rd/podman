@@ -1,4 +1,4 @@
-//go:build !remote && (linux || freebsd)
+//go:build !remote && (linux || freebsd || darwin)
 
 package libpod
 
@@ -153,7 +153,7 @@ func (r *Runtime) hostInfo() (*define.HostInfo, error) {
 		info.OCIRuntime = ociruntimeInfo
 	}
 
-	duration, err := util.ReadUptime()
+	duration, err := readUptime()
 	if err != nil {
 		return nil, fmt.Errorf("reading up time: %w", err)
 	}

@@ -1,4 +1,4 @@
-//go:build !remote && freebsd
+//go:build !remote && (freebsd || darwin)
 
 package libpod
 

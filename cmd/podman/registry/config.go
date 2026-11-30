@@ -151,10 +151,10 @@ func newPodmanConfig() {
 	var mode entities.EngineMode
 	remote := options.remote && !isPodmanSh(os.Args)
 	switch runtime.GOOS {
-	case "darwin", "windows":
+	case "windows":
 		mode = entities.TunnelMode
-	case "linux", "freebsd":
-		// Some linux clients might only be compiled without ABI
+	case "darwin", "linux", "freebsd":
+		// Some clients might only be compiled without ABI
 		// support (e.g., podman-remote).
 		if abiSupport && !remote {
 			mode = entities.ABIMode

@@ -406,6 +406,13 @@ $(IN_CONTAINER): %-in-container:
 ### Primary binary-build targets
 ###
 
+# On darwin, bin/podman is the native engine. Unlike podman-remote, it needs
+# cgo (for SQLite) and must not depend on gpgme.
+ifeq ($(GOOS),darwin)
+bin/podman: CGO_ENABLED = 1
+bin/podman: BUILDTAGS += containers_image_openpgp
+endif
+
 # Make sure to warn in case we're building without the systemd buildtag.
 bin/podman: $(SOURCES) go.mod go.sum
 ifeq (,$(findstring systemd,$(BUILDTAGS)))
