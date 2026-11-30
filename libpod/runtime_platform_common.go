@@ -12,6 +12,7 @@ import (
 	"go.podman.io/buildah/pkg/util"
 	"go.podman.io/image/v5/types"
 	"go.podman.io/podman/v6/libpod/define"
+	"go.podman.io/storage"
 	"go.podman.io/storage/pkg/unshare"
 	"golang.org/x/sys/unix"
 )
@@ -111,3 +112,7 @@ func readUptime() (time.Duration, error) {
 // setPlatformImageContext adjusts the image system context to the platform.
 // Containers share the host's OS, so nothing changes.
 func setPlatformImageContext(_ *types.SystemContext) {}
+
+// setPlatformStorageDefaults adjusts the storage options that neither the
+// configuration nor the database sets. c/storage has the right defaults.
+func setPlatformStorageDefaults(_ *storage.StoreOptions) {}
