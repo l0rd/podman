@@ -1,4 +1,4 @@
-//go:build !remote && (linux || freebsd)
+//go:build !remote && (linux || freebsd || darwin)
 
 package compat
 

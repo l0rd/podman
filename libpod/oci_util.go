@@ -1,4 +1,4 @@
-//go:build !remote && (linux || freebsd)
+//go:build !remote && (linux || freebsd || darwin)
 
 package libpod
 
@@ -126,7 +126,7 @@ func bindPort(protocol, hostIP string, port uint16, isV6 bool, sctpWarning *bool
 			return nil, err
 		}
 
-		fd, err := unix.Socket(domain, sockType|unix.SOCK_CLOEXEC, 0)
+		fd, err := unix.Socket(domain, sockType|sockCloexec, 0)
 		if err != nil {
 			// If hostIP == "" and IPv6 is not supported, fall back to IPv4
 			if hostIP == "" && errors.Is(err, unix.EAFNOSUPPORT) {
@@ -199,7 +199,7 @@ func setupSocketOpts(fd, domain int, hostIP string) error {
 }
 
 func bindPortV4Fallback(protocol string, sockType int, port uint16) (*os.File, error) {
-	fd, err := unix.Socket(unix.AF_INET, sockType|unix.SOCK_CLOEXEC, 0)
+	fd, err := unix.Socket(unix.AF_INET, sockType|sockCloexec, 0)
 	if err != nil {
 		return nil, fmt.Errorf("cannot create socket for %s port %d: %w", protocol, port, err)
 	}

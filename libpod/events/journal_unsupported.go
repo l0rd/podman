@@ -1,4 +1,4 @@
-//go:build (linux && !systemd) || freebsd
+//go:build (linux && !systemd) || freebsd || darwin
 
 package events
 

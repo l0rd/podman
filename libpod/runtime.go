@@ -1,4 +1,4 @@
-//go:build !remote && (linux || freebsd)
+//go:build !remote && (linux || freebsd || darwin)
 
 package libpod
 
@@ -21,7 +21,6 @@ import (
 	"github.com/sirupsen/logrus"
 	"go.podman.io/buildah/pkg/parse"
 	"go.podman.io/common/libimage"
-	"go.podman.io/common/libnetwork/network"
 	nettypes "go.podman.io/common/libnetwork/types"
 	"go.podman.io/common/pkg/config"
 	artStore "go.podman.io/common/pkg/libartifact"
@@ -43,7 +42,6 @@ import (
 	"go.podman.io/storage"
 	"go.podman.io/storage/pkg/fileutils"
 	"go.podman.io/storage/pkg/lockfile"
-	"go.podman.io/storage/pkg/unshare"
 	stypes "go.podman.io/storage/types"
 )
 
@@ -326,12 +324,7 @@ func getDBState(runtime *Runtime) (State, error) {
 // Make a new runtime based on the given configuration
 // Sets up containers/storage, state store, OCI runtime
 func makeRuntime(ctx context.Context, runtime *Runtime) (retErr error) {
-	// Find a working conmon binary
-	cPath, err := runtime.config.FindConmon()
-	if err != nil {
-		return err
-	}
-	runtime.conmonPath = cPath
+	setPlatformImageContext(&runtime.imageContext)
 
 	if runtime.config.Engine.StaticDir == "" {
 		runtime.config.Engine.StaticDir = filepath.Join(runtime.storageConfig.GraphRoot, "libpod")
@@ -373,6 +366,7 @@ func makeRuntime(ctx context.Context, runtime *Runtime) (retErr error) {
 	// Set up the state.
 	boltExists := false
 	var boltError error
+	var err error
 	runtime.state, err = getDBState(runtime)
 	if err != nil {
 		if errors.Is(err, errBoltExists) {
@@ -462,13 +456,9 @@ func makeRuntime(ctx context.Context, runtime *Runtime) (retErr error) {
 	}
 	runtime.eventer = eventer
 
-	needsUserns := os.Geteuid() != 0
-	if !needsUserns {
-		hasCapSysAdmin, err := unshare.HasCapSysAdmin()
-		if err != nil {
-			return err
-		}
-		needsUserns = !hasCapSysAdmin
+	needsUserns, err := runtimeNeedsUserns()
+	if err != nil {
+		return err
 	}
 	// Set up containers/storage
 	if needsUserns {
@@ -500,65 +490,13 @@ func makeRuntime(ctx context.Context, runtime *Runtime) (retErr error) {
 	}
 
 	// Get us at least one working OCI runtime.
-	runtime.ociRuntimes = make(map[string]OCIRuntime)
-
-	// Initialize remaining OCI runtimes
-	var defaultOCIRuntimeErr error
-	for name, paths := range runtime.config.Engine.OCIRuntimes {
-		ociRuntime, err := newConmonOCIRuntime(name, paths, runtime.conmonPath, runtime.runtimeFlags, runtime.config)
-		if err != nil {
-			// Don't fatally error.
-			// This will allow us to ship configs including optional
-			// runtimes that might not be installed (crun, kata).
-			// Only an infof so default configs don't spec errors.
-			logrus.Debugf("Configured OCI runtime %s initialization failed: %v", name, err)
-			if name == runtime.config.Engine.OCIRuntime {
-				defaultOCIRuntimeErr = err
-			}
-			continue
-		}
-
-		runtime.ociRuntimes[name] = ociRuntime
-	}
-
-	// Do we have a default OCI runtime?
-	if runtime.config.Engine.OCIRuntime != "" {
-		// If the string starts with / it's a path to a runtime
-		// executable.
-		if strings.HasPrefix(runtime.config.Engine.OCIRuntime, "/") {
-			ociRuntime, err := newConmonOCIRuntime(runtime.config.Engine.OCIRuntime, []string{runtime.config.Engine.OCIRuntime}, runtime.conmonPath, runtime.runtimeFlags, runtime.config)
-			if err != nil {
-				return err
-			}
-
-			runtime.ociRuntimes[runtime.config.Engine.OCIRuntime] = ociRuntime
-			runtime.defaultOCIRuntime = ociRuntime
-		} else {
-			ociRuntime, ok := runtime.ociRuntimes[runtime.config.Engine.OCIRuntime]
-			if !ok {
-				if defaultOCIRuntimeErr != nil {
-					return fmt.Errorf("default OCI runtime %q failed to initialize: %w", runtime.config.Engine.OCIRuntime, defaultOCIRuntimeErr)
-				}
-				return fmt.Errorf("default OCI runtime %q not found: %w", runtime.config.Engine.OCIRuntime, define.ErrInvalidArg)
-			}
-			runtime.defaultOCIRuntime = ociRuntime
-		}
-	}
-	logrus.Debugf("Using OCI runtime %q", runtime.defaultOCIRuntime.Path())
-
-	// Do we have at least one valid OCI runtime?
-	if len(runtime.ociRuntimes) == 0 {
-		return fmt.Errorf("no OCI runtime has been configured: %w", define.ErrInvalidArg)
-	}
-
-	// Do we have a default runtime?
-	if runtime.defaultOCIRuntime == nil {
-		return fmt.Errorf("no default OCI runtime was configured: %w", define.ErrInvalidArg)
+	if err := runtime.initOCIRuntimes(); err != nil {
+		return err
 	}
 
 	// the store is only set up when we are in the userns so we do the same for the network interface
 	if !needsUserns {
-		netBackend, netInterface, err := network.NetworkBackend(runtime.store, runtime.config, runtime.syslog)
+		netBackend, netInterface, err := runtime.networkBackend()
 		if err != nil {
 			return err
 		}

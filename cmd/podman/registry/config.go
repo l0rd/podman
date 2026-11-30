@@ -2,6 +2,7 @@ package registry
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -49,6 +50,10 @@ type earlyCLIOptions struct {
 	modules    []string
 	parseErr   error
 	remote     bool
+	// connection is the value of --connection or --context.
+	connection string
+	// url is the value of --url or --host.
+	url string
 }
 
 // PodmanConfig returns an entities.PodmanConfig built up from
@@ -101,6 +106,16 @@ func parseEarlyCLIOptions(args []string) *earlyCLIOptions {
 	fs.BoolP("help", "h", false, "") // Need a fake help flag to avoid the `pflag: help requested` error
 
 	options.parseErr = fs.Parse(args[index:])
+	for _, name := range []string{connectionFlagName, contextFlagName} {
+		if fs.Changed(name) {
+			options.connection = fs.Lookup(name).Value.String()
+		}
+	}
+	for _, name := range []string{hostFlagName, urlFlagName} {
+		if fs.Changed(name) {
+			options.url = fs.Lookup(name).Value.String()
+		}
+	}
 	// --connection, --context, --host, or --url implies --remote.
 	options.remote = options.remote || fs.Changed(connectionFlagName) || fs.Changed(contextFlagName) || fs.Changed(hostFlagName) || fs.Changed(urlFlagName)
 	return options
@@ -151,7 +166,15 @@ func newPodmanConfig() {
 	var mode entities.EngineMode
 	remote := options.remote && !isPodmanSh(os.Args)
 	switch runtime.GOOS {
-	case "darwin", "windows":
+	case "darwin":
+		// Binaries with the native engine run it when the active
+		// connection is a krun:// one; any other connection, such as
+		// the one of a podman machine, is remote.
+		mode = entities.TunnelMode
+		if abiSupport && !isPodmanSh(os.Args) && isNativeConnection(defaultConfig, options) {
+			mode = entities.ABIMode
+		}
+	case "windows":
 		mode = entities.TunnelMode
 	case "linux", "freebsd":
 		// Some linux clients might only be compiled without ABI
@@ -173,6 +196,34 @@ func newPodmanConfig() {
 	}
 
 	podmanOptions = entities.PodmanConfig{ContainersConf: &config.Config{}, ContainersConfDefaultsRO: defaultConfig, EngineMode: mode}
+}
+
+// NativeScheme is the URI scheme of connections that select the native
+// engine on darwin, which runs each container in its own libkrun microVM.
+const NativeScheme = "krun"
+
+// isNativeConnection reports whether the connection Podman is about to use
+// selects the native engine. The connection comes, in order, from --url or
+// --host, CONTAINER_HOST, --connection or --context, CONTAINER_CONNECTION,
+// and the default connection.
+func isNativeConnection(cfg *config.Config, options *earlyCLIOptions) bool {
+	uri := options.url
+	if uri == "" {
+		uri = os.Getenv("CONTAINER_HOST")
+	}
+	if uri == "" {
+		name := options.connection
+		if name == "" {
+			name = os.Getenv("CONTAINER_CONNECTION")
+		}
+		conn, err := cfg.GetConnection(name, name == "")
+		if err != nil {
+			return false
+		}
+		uri = conn.URI
+	}
+	u, err := url.Parse(uri)
+	return err == nil && u.Scheme == NativeScheme
 }
 
 // setXdgDirs ensures the XDG_RUNTIME_DIR env and XDG_CONFIG_HOME variables are set.

@@ -200,6 +200,12 @@ func add(cmd *cobra.Command, args []string) error {
 		if uri.Port() == "" {
 			return errors.New("tcp scheme requires a port either via --port or in destination URL")
 		}
+	case registry.NativeScheme:
+		// krun:// selects the native engine on macOS; it has no host,
+		// socket or identity.
+		if cmd.Flags().Changed("identity") || cmd.Flags().Changed("socket-path") || cmd.Flags().Changed("port") {
+			return fmt.Errorf("--identity, --socket-path and --port are not supported for the %s scheme", registry.NativeScheme)
+		}
 	default:
 		logrus.Warnf("%q unknown scheme, no validation provided", uri.Scheme)
 	}
