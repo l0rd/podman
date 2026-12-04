@@ -177,6 +177,9 @@ func (r *Runtime) newVolume(ctx context.Context, noCreatePluginVolume bool, opti
 		if err := idtools.SafeChown(volPathRoot, volume.config.UID, volume.config.GID); err != nil {
 			return nil, fmt.Errorf("chowning volume directory %q to %d:%d: %w", volPathRoot, volume.config.UID, volume.config.GID, err)
 		}
+		if err := volume.createGuestDisk(volPathRoot); err != nil {
+			return nil, err
+		}
 
 		// Setting quotas must happen *before* the _data inner directory
 		// is created, as the volume must be empty for the quota to be

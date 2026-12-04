@@ -454,6 +454,10 @@ func (c *Container) NetworkDisconnect(nameOrID, netName string, _ bool) error {
 		addContainerNetworkToDB()
 		return fmt.Errorf("unable to disconnect %s from %s: %w", nameOrID, netName, define.ErrNoNetwork)
 	}
+	if !liveNetworkChanges && c.ensureState(define.ContainerStateRunning) {
+		addContainerNetworkToDB()
+		return fmt.Errorf("disconnecting a running container from a network: %w", define.ErrNotImplemented)
+	}
 
 	opts := types.NetworkOptions{
 		ContainerID:   c.config.ID,
@@ -597,6 +601,10 @@ func (c *Container) NetworkConnect(nameOrID, netName string, netOpts types.PerNe
 	if c.state.NetNS == "" {
 		removeContainerNetworkFromDB()
 		return fmt.Errorf("unable to connect %s to %s: %w", nameOrID, netName, define.ErrNoNetwork)
+	}
+	if !liveNetworkChanges && c.ensureState(define.ContainerStateRunning) {
+		removeContainerNetworkFromDB()
+		return fmt.Errorf("connecting a running container to a network: %w", define.ErrNotImplemented)
 	}
 
 	opts := types.NetworkOptions{

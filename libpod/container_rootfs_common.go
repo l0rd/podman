@@ -11,6 +11,10 @@ import (
 // on the host, and so be read and changed before the container starts.
 const rootfsOnHost = true
 
+// liveNetworkChanges is whether running containers can join and leave
+// networks.
+const liveNetworkChanges = true
+
 // defaultRootUID and defaultRootGID return the host IDs of root in a container
 // without ID mappings.
 func defaultRootUID() int { return 0 }

@@ -48,19 +48,19 @@ func TestResolveUser(t *testing.T) {
 		{"1234", []string{"77"}, 1234, 0, []uint32{0, 77}, "/"},
 	} {
 		s := testSpec()
-		require.NoError(t, resolveUser(s, &krun.GuestConfig{User: tc.user, Groups: tc.groups}), tc.user)
+		require.NoError(t, resolveUserErr(s, &krun.GuestConfig{User: tc.user, Groups: tc.groups}), tc.user)
 		assert.Equal(t, tc.uid, s.Process.User.UID, tc.user)
 		assert.Equal(t, tc.gid, s.Process.User.GID, tc.user)
 		assert.Equal(t, tc.gids, s.Process.User.AdditionalGids, tc.user)
 		assert.Equal(t, []string{"HOME=" + tc.home}, s.Process.Env, tc.user)
 	}
 	for _, name := range []string{"nobody", "web:nogroup"} {
-		require.Error(t, resolveUser(testSpec(), &krun.GuestConfig{User: name}), name)
+		require.Error(t, resolveUserErr(testSpec(), &krun.GuestConfig{User: name}), name)
 	}
 
 	s := testSpec()
 	s.Process.Env = []string{"HOME=/set"}
-	require.NoError(t, resolveUser(s, &krun.GuestConfig{}))
+	require.NoError(t, resolveUserErr(s, &krun.GuestConfig{}))
 	assert.Equal(t, []string{"HOME=/set"}, s.Process.Env)
 }
 
@@ -70,17 +70,17 @@ func TestPasswdEntry(t *testing.T) {
 	before, err := os.ReadFile(passwd)
 	require.NoError(t, err)
 	for _, name := range []string{"", "web", "33"} {
-		require.NoError(t, resolveUser(testSpec(), &krun.GuestConfig{User: name, Passwd: true}))
+		require.NoError(t, resolveUserErr(testSpec(), &krun.GuestConfig{User: name, Passwd: true}))
 	}
 	s := testSpec()
 	s.Root.Readonly = true
-	require.NoError(t, resolveUser(s, &krun.GuestConfig{User: "1234", Passwd: true}))
+	require.NoError(t, resolveUserErr(s, &krun.GuestConfig{User: "1234", Passwd: true}))
 	after, err := os.ReadFile(passwd)
 	require.NoError(t, err)
 	assert.Equal(t, string(before), string(after))
 
 	for range 2 { // only added once
-		require.NoError(t, resolveUser(testSpec(), &krun.GuestConfig{User: "1234:5", Passwd: true}))
+		require.NoError(t, resolveUserErr(testSpec(), &krun.GuestConfig{User: "1234:5", Passwd: true}))
 	}
 	after, err = os.ReadFile(passwd)
 	require.NoError(t, err)
@@ -94,7 +94,7 @@ func TestPasswdOutsideRootfs(t *testing.T) {
 	passwd := filepath.Join(rootfsDir, "etc/passwd")
 	require.NoError(t, os.Remove(passwd))
 	require.NoError(t, os.Symlink(outside, passwd))
-	_ = resolveUser(testSpec(), &krun.GuestConfig{User: "1234", Passwd: true})
+	_ = resolveUserErr(testSpec(), &krun.GuestConfig{User: "1234", Passwd: true})
 	b, err := os.ReadFile(outside)
 	require.NoError(t, err)
 	assert.Empty(t, b, "links in the image do not lead out of it")
@@ -104,16 +104,16 @@ func TestWorkDir(t *testing.T) {
 	setupRootfs(t)
 	s := testSpec()
 	s.Process.Cwd = "/new/dir"
-	require.ErrorContains(t, resolveUser(s, &krun.GuestConfig{}), "does not exist")
+	require.ErrorContains(t, resolveUserErr(s, &krun.GuestConfig{}), "does not exist")
 	if os.Geteuid() == 0 {
-		require.NoError(t, resolveUser(s, &krun.GuestConfig{CreateWorkDir: true}))
+		require.NoError(t, resolveUserErr(s, &krun.GuestConfig{CreateWorkDir: true}))
 		assert.DirExists(t, filepath.Join(rootfsDir, "new/dir"))
 	}
 	s.Process.Cwd = "/etc/passwd"
-	require.ErrorContains(t, resolveUser(s, &krun.GuestConfig{}), "not a directory")
+	require.ErrorContains(t, resolveUserErr(s, &krun.GuestConfig{}), "not a directory")
 	s.Process.Cwd = "/vol/sub"
 	s.Mounts = []spec.Mount{{Destination: "/vol"}}
-	require.NoError(t, resolveUser(s, &krun.GuestConfig{}))
+	require.NoError(t, resolveUserErr(s, &krun.GuestConfig{}))
 }
 
 func TestAdaptSpecMounts(t *testing.T) {
@@ -127,4 +127,9 @@ func TestAdaptSpecMounts(t *testing.T) {
 	require.NoError(t, adaptSpec(s, &krun.GuestConfig{}))
 	assert.Equal(t, []spec.LinuxNamespace{{Type: spec.PIDNamespace}}, s.Linux.Namespaces)
 	assert.Equal(t, rootfsDir, s.Root.Path)
+}
+
+func resolveUserErr(config *spec.Spec, cfg *krun.GuestConfig) error {
+	_, err := resolveUser(config, cfg)
+	return err
 }
