@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"sync"
@@ -212,4 +213,12 @@ func MaybeSplitMappings(mappings []spec.LinuxIDMapping, availableMappings []user
 		}
 		ret = append(ret, cur)
 	}
+}
+
+// ContainersRootless returns whether containers are limited to the privileges
+// of a rootless user. Unlike IsRootless, it is always false on darwin: podman
+// runs as a normal user, but each container is set up by root of the guest
+// kernel of its own microVM.
+func ContainersRootless() bool {
+	return runtime.GOOS != "darwin" && IsRootless()
 }

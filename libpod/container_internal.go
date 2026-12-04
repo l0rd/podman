@@ -765,6 +765,9 @@ func (c *Container) removeConmonFiles() error {
 }
 
 func (c *Container) export(out io.Writer) error {
+	if err := needRootfsOnHost("exporting containers"); err != nil {
+		return err
+	}
 	mountPoint := c.state.Mountpoint
 	if !c.state.Mounted {
 		containerMount, err := c.runtime.store.Mount(c.ID(), c.config.MountLabel)
@@ -2617,7 +2620,7 @@ func (c *Container) mount() (string, error) {
 		return "", fmt.Errorf("cannot mount container %s as it is being removed: %w", c.ID(), define.ErrCtrStateInvalid)
 	}
 
-	mountPoint, err := c.runtime.storageService.MountContainerImage(c.ID())
+	mountPoint, err := c.mountContainerImage()
 	if err != nil {
 		return "", fmt.Errorf("mounting storage for container %s: %w", c.ID(), err)
 	}

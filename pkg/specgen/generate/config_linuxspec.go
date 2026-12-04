@@ -110,7 +110,7 @@ func BlockAccessToKernelFilesystems(privileged, pidModeIsHost bool, mask, unmask
 			}
 		}
 
-		if pidModeIsHost && rootless.IsRootless() {
+		if pidModeIsHost && rootless.ContainersRootless() {
 			return
 		}
 	}
@@ -134,7 +134,7 @@ func addDevice(g *generate.Generator, device string) error {
 	if err != nil {
 		return fmt.Errorf("%s is not a valid device: %w", src, err)
 	}
-	if rootless.IsRootless() {
+	if rootless.ContainersRootless() {
 		if err := fileutils.Exists(src); err != nil {
 			return err
 		}

@@ -5,10 +5,15 @@ package libpod
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/sirupsen/logrus"
+	"go.podman.io/common/pkg/config"
 	"go.podman.io/image/v5/types"
 	"go.podman.io/storage"
+	"go.podman.io/storage/pkg/fileutils"
 	"golang.org/x/sys/unix"
 )
 
@@ -27,10 +32,18 @@ func runtimeNeedsUserns() (bool, error) {
 // each container in its own libkrun microVM and replaces conmon.
 const krunmonRuntimeName = "krunmon"
 
-// initOCIRuntimes sets up the darwin OCI runtime. krunmon is not implemented
-// yet, so it is registered as a missing runtime: image commands work, while
-// creating or starting containers fails with ErrRuntimeUnavailable.
+// initOCIRuntimes sets up the darwin OCI runtime. Without krunmon, image
+// commands work, while creating or starting containers fails with
+// ErrRuntimeUnavailable.
 func (r *Runtime) initOCIRuntimes() error {
+	krunmon, err := newKrunmonOCIRuntime(r.config)
+	if err == nil {
+		r.ociRuntimes = map[string]OCIRuntime{krunmonRuntimeName: krunmon}
+		r.defaultOCIRuntime = krunmon
+		return nil
+	}
+	logrus.Debugf("Containers are not available: %v", err)
+
 	// Built directly rather than with getMissingRuntime, which logs an
 	// error meant for containers whose runtime has disappeared.
 	rt := &MissingRuntime{
@@ -66,12 +79,55 @@ func setPlatformImageContext(sys *types.SystemContext) {
 // attached to the microVM of each container.
 const defaultGraphDriver = "ext4img"
 
+// upperTemplateOption is the graph driver option for the empty ext4 file
+// system that the writable disk of a container is cloned from.
+const upperTemplateOption = defaultGraphDriver + ".upper_template"
+
+// Files that krunmon needs, in the krun directory next to it.
+const (
+	kernelFile        = "kernel"
+	initramfsFile     = "initramfs.cpio.gz"
+	upperTemplateFile = "upper-template.ext4"
+)
+
+// krunDataFile returns the path of a file that comes with krunmon.
+func krunDataFile(cfg *config.Config, name string) (string, error) {
+	krunmon, err := cfg.FindHelperBinary(krunmonRuntimeName, false)
+	if err != nil {
+		return "", err
+	}
+	// Package managers may link the binary to where the files are.
+	if krunmon, err = filepath.EvalSymlinks(krunmon); err != nil {
+		return "", err
+	}
+	file := filepath.Join(filepath.Dir(krunmon), "krun", name)
+	if err := fileutils.Exists(file); err != nil {
+		return "", err
+	}
+	return file, nil
+}
+
 // setPlatformStorageDefaults selects the graph driver if nothing else does.
 // It is named explicitly, rather than left to c/storage, because a store may
 // also hold a vfs driver: c/storage never picks an existing one by itself, and
 // refuses to choose between several.
-func setPlatformStorageDefaults(opts *storage.StoreOptions) {
+func setPlatformStorageDefaults(opts *storage.StoreOptions, cfg *config.Config) {
 	if opts.GraphDriverName == "" {
 		opts.GraphDriverName = defaultGraphDriver
 	}
+	if opts.GraphDriverName != defaultGraphDriver {
+		return
+	}
+	for _, option := range opts.GraphDriverOptions {
+		if strings.HasPrefix(option, upperTemplateOption+"=") {
+			return
+		}
+	}
+	// Image commands work without the template.
+	template, err := krunDataFile(cfg, upperTemplateFile)
+	if err != nil {
+		logrus.Debugf("Writable layers are not available: %v", err)
+		return
+	}
+	opts.GraphDriverOptions = append(slices.Clone(opts.GraphDriverOptions), upperTemplateOption+"="+template)
 }

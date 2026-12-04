@@ -8,9 +8,8 @@ import (
 )
 
 func (c *Container) platformInspectContainerHostConfig(ctrSpec *spec.Spec, hostConfig *define.InspectContainerHostConfig) error {
-	// Not sure what to put here. FreeBSD jails use pids from the
-	// global pool but can only see their own pids.
-	hostConfig.PidMode = "host"
+	// The namespaces are those of the guest kernel.
+	hostConfig.PidMode = c.NamespaceMode(spec.PIDNamespace, ctrSpec)
 
 	// UTS namespace mode
 	hostConfig.UTSMode = c.NamespaceMode(spec.UTSNamespace, ctrSpec)

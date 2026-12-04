@@ -162,7 +162,7 @@ func processOptionsInternal(options []string, isTmpfs bool, sourcePath string, g
 			if !isTmpfs {
 				return nil, false, fmt.Errorf("the 'noswap' option is only allowed with tmpfs mounts: %w", ErrBadMntOption)
 			}
-			if rootless.IsRootless() {
+			if rootless.ContainersRootless() {
 				return nil, false, fmt.Errorf("the 'noswap' option is only allowed with rootful tmpfs mounts: %w", ErrBadMntOption)
 			}
 			if foundNoSwap {

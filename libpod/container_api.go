@@ -489,6 +489,9 @@ func (c *Container) AttachResize(newSize resize.TerminalSize) error {
 // Mount mounts a container's filesystem on the host
 // The path where the container has been mounted is returned
 func (c *Container) Mount() (string, error) {
+	if err := needRootfsOnHost("mounting containers"); err != nil {
+		return "", err
+	}
 	if !c.batched {
 		c.lock.Lock()
 		defer c.lock.Unlock()
@@ -1250,6 +1253,9 @@ func (c *Container) CopyToArchive(ctx context.Context, containerPath string, tar
 
 // Stat the specified path *inside* the container and return a file info.
 func (c *Container) Stat(ctx context.Context, containerPath string) (*define.FileInfo, error) {
+	if err := needRootfsOnHost("copying files"); err != nil {
+		return nil, err
+	}
 	if !c.batched {
 		c.lock.Lock()
 		defer c.lock.Unlock()

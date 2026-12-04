@@ -30,7 +30,7 @@ func FormatRlimits(rlimits []specs.POSIXRlimit) []specs.POSIXRlimit {
 // ClampRlimitToHost translates Hard or soft limits of -1 to the current
 // processes Max limit
 func ClampRlimitToHost(u specs.POSIXRlimit) specs.POSIXRlimit {
-	if !rootless.IsRootless() || (int64(u.Hard) != -1 && int64(u.Soft) != -1) {
+	if !rootless.ContainersRootless() || (int64(u.Hard) != -1 && int64(u.Soft) != -1) {
 		return u
 	}
 

@@ -420,7 +420,7 @@ func makeRuntime(ctx context.Context, runtime *Runtime) (retErr error) {
 
 	runtime.mergeDBConfig(dbConfig)
 
-	setPlatformStorageDefaults(&runtime.storageConfig)
+	setPlatformStorageDefaults(&runtime.storageConfig, runtime.config)
 
 	checkCgroups2UnifiedMode(runtime)
 
