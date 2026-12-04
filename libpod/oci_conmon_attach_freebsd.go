@@ -3,6 +3,7 @@
 package libpod
 
 import (
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -20,4 +21,10 @@ func openUnixSocket(path string) (*net.UnixConn, error) {
 		return nil, err
 	}
 	return net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: tmpsockpath, Net: "unixpacket"})
+}
+
+// attachReader returns a reader that returns one message of the attach socket
+// per call.
+func attachReader(conn *net.UnixConn) io.Reader {
+	return conn
 }

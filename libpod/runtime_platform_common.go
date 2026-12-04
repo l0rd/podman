@@ -10,6 +10,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 	"go.podman.io/buildah/pkg/util"
+	"go.podman.io/common/pkg/config"
 	"go.podman.io/image/v5/types"
 	"go.podman.io/podman/v6/libpod/define"
 	"go.podman.io/storage"
@@ -115,4 +116,4 @@ func setPlatformImageContext(_ *types.SystemContext) {}
 
 // setPlatformStorageDefaults adjusts the storage options that neither the
 // configuration nor the database sets. c/storage has the right defaults.
-func setPlatformStorageDefaults(_ *storage.StoreOptions) {}
+func setPlatformStorageDefaults(_ *storage.StoreOptions, _ *config.Config) {}

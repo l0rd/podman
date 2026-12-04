@@ -4,7 +4,6 @@ package libpod
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,11 +19,10 @@ import (
 	"go.podman.io/common/libnetwork/types"
 	"go.podman.io/common/pkg/umask"
 	"go.podman.io/podman/v6/libpod/define"
-	"go.podman.io/podman/v6/pkg/rootless"
 	"golang.org/x/sys/unix"
 )
 
-var bindOptions = []string{}
+var bindOptions = []string{define.TypeBind, "rprivate"}
 
 func (c *Container) mountSHM(_ string) error {
 	return nil
@@ -217,19 +215,6 @@ func (c *Container) addSharedNamespaces(g *generate.Generator) error {
 		}
 	}
 
-	availableUIDs, availableGIDs, err := rootless.GetAvailableIDMaps()
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			// The kernel-provided files only exist if user namespaces are supported
-			logrus.Debugf("User or group ID mappings not available: %s", err)
-		} else {
-			return err
-		}
-	} else {
-		g.Config.Linux.UIDMappings = rootless.MaybeSplitMappings(g.Config.Linux.UIDMappings, availableUIDs)
-		g.Config.Linux.GIDMappings = rootless.MaybeSplitMappings(g.Config.Linux.GIDMappings, availableGIDs)
-	}
-
 	// Hostname handling:
 	// If we have a UTS namespace, set Hostname in the OCI spec.
 	// Set the HOSTNAME environment variable unless explicitly overridden by
@@ -295,6 +280,19 @@ func setVolumeAtime(mountPoint string, st os.FileInfo) error {
 }
 
 func (c *Container) makeHostnameBindMount() error {
+	if c.config.UseImageHostname {
+		return nil
+	}
+
+	// Make /etc/hostname
+	// This should never change, so no need to recreate if it exists
+	if _, ok := c.state.BindMounts["/etc/hostname"]; !ok {
+		hostnamePath, err := c.writeStringToRundir("hostname", c.Hostname()+"\n")
+		if err != nil {
+			return fmt.Errorf("creating hostname file for container %s: %w", c.ID(), err)
+		}
+		c.state.BindMounts["/etc/hostname"] = hostnamePath
+	}
 	return nil
 }
 

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -99,6 +101,21 @@ func getCgroupPermissions(unmask []string) string {
 	return ro
 }
 
+// guestShmMount returns the tmpfs for /dev/shm of a container that runs in its
+// own virtual machine.
+func guestShmMount(s *specgen.SpecGenerator, rtc *config.Config) spec.Mount {
+	size := rtc.ShmSize()
+	if s.ShmSize != nil {
+		size = strconv.FormatInt(*s.ShmSize, 10)
+	}
+	return spec.Mount{
+		Destination: "/dev/shm",
+		Type:        define.TypeTmpfs,
+		Source:      "shm",
+		Options:     []string{"private", "nosuid", "noexec", "nodev", "mode=1777", "size=" + size},
+	}
+}
+
 // SpecGenToOCI returns the base configuration for the container.
 func SpecGenToOCI(_ context.Context, s *specgen.SpecGenerator, rt *libpod.Runtime, rtc *config.Config, newImage *libimage.Image, mounts []spec.Mount, pod *libpod.Pod, finalCmd []string, compatibleOptions *libpod.InfraInherit) (*spec.Spec, error) {
 	cgroupPerm := getCgroupPermissions(s.Unmask)
@@ -109,10 +126,14 @@ func SpecGenToOCI(_ context.Context, s *specgen.SpecGenerator, rt *libpod.Runtim
 	}
 	// Remove the default /dev/shm mount to ensure we overwrite it
 	g.RemoveMount("/dev/shm")
+	if runtime.GOOS == "darwin" {
+		// libpod cannot mount it on the host, so the guest does.
+		g.AddMount(guestShmMount(s, rtc))
+	}
 	g.HostSpecific = true
 	addCgroup := true
 
-	isRootless := rootless.IsRootless()
+	isRootless := rootless.ContainersRootless()
 	isNewUserns := s.UserNS.IsContainer() || s.UserNS.IsPath() || s.UserNS.IsPrivate() || s.UserNS.IsPod() || s.UserNS.IsAuto()
 
 	canMountSys := canMountSys(isRootless, isNewUserns, s)

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -214,7 +215,14 @@ func MakeContainer(ctx context.Context, rt *libpod.Runtime, s *specgen.SpecGener
 
 	// Set defaults if network info is not provided
 	if s.NetNS.IsPrivate() || s.NetNS.IsDefault() {
-		if rootless.IsRootless() {
+		switch {
+		case runtime.GOOS == "darwin":
+			// Networking is not implemented yet on darwin.
+			if len(s.PortMappings) > 0 {
+				return nil, nil, nil, fmt.Errorf("publishing ports on darwin: %w", define.ErrNotImplemented)
+			}
+			s.NetNS.NSMode = specgen.NoNetwork
+		case rootless.IsRootless():
 			// when we are rootless we default to default_rootless_network_cmd from containers.conf
 			conf, err := rt.GetConfigNoCopy()
 			if err != nil {
@@ -227,7 +235,7 @@ func MakeContainer(ctx context.Context, rt *libpod.Runtime, s *specgen.SpecGener
 				return nil, nil, nil, fmt.Errorf("invalid default_rootless_network_cmd option %q",
 					conf.Network.DefaultRootlessNetworkCmd)
 			}
-		} else {
+		default:
 			// as root default to bridge
 			s.NetNS.NSMode = specgen.Bridge
 		}

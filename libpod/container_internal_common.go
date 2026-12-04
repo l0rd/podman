@@ -253,7 +253,7 @@ func (c *Container) generateSpec(ctx context.Context) (s *spec.Spec, cleanupFunc
 	}
 
 	overrides := c.getUserOverrides()
-	execUser, err := lookup.GetUserGroupInfo(c.state.Mountpoint, c.config.User, overrides)
+	execUser, err := c.lookupExecUser(overrides)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -696,7 +696,7 @@ func (c *Container) generateSpec(ctx context.Context) (s *spec.Spec, cleanupFunc
 
 	// Add addition groups if c.config.GroupAdd is not empty
 	if len(c.config.Groups) > 0 {
-		gids, err := lookup.GetContainerGroups(c.config.Groups, c.state.Mountpoint, overrides)
+		gids, err := c.lookupContainerGroups(overrides)
 		if err != nil {
 			return nil, nil, fmt.Errorf("looking up supplemental groups for container %s: %w", c.ID(), err)
 		}
@@ -717,7 +717,7 @@ func (c *Container) generateSpec(ctx context.Context) (s *spec.Spec, cleanupFunc
 		switch {
 		case len(c.config.IDMappings.GIDMap) > 0:
 			gidMappings = c.config.IDMappings.GIDMap
-		case rootless.IsRootless():
+		case rootless.ContainersRootless():
 			// Check whether the current user namespace has enough gids available.
 			availableGids, err := rootless.GetAvailableGids()
 			if err != nil {
@@ -850,7 +850,7 @@ func (c *Container) generateSpec(ctx context.Context) (s *spec.Spec, cleanupFunc
 	// setup rlimits
 	nofileSet := false
 	nprocSet := false
-	isRunningInUserNs := unshare.IsRootless()
+	isRunningInUserNs := unshare.IsRootless() && rootfsOnHost
 	if isRunningInUserNs && g.Config.Process != nil && g.Config.Process.OOMScoreAdj != nil {
 		var err error
 		*g.Config.Process.OOMScoreAdj, err = maybeClampOOMScoreAdj(*g.Config.Process.OOMScoreAdj)
@@ -919,6 +919,9 @@ func (c *Container) generateSpec(ctx context.Context) (s *spec.Spec, cleanupFunc
 // configuration, will create it, or error out if it does not exist.
 // Note that the container must be mounted before.
 func (c *Container) resolveWorkDir() error {
+	if !rootfsOnHost {
+		return nil // the guest does it
+	}
 	workdir := c.WorkingDir()
 
 	// If the specified workdir is a subdir of a volume or mount,
@@ -2330,7 +2333,7 @@ func (c *Container) makeBindMounts() error {
 	if !hasRunContainerenv {
 		containerenv := c.runtime.graphRootMountedFlag(c.config.Spec.Mounts)
 		isRootless := 0
-		if rootless.IsRootless() {
+		if rootless.ContainersRootless() {
 			isRootless = 1
 		}
 		imageID, imageName := c.Image()
@@ -2353,7 +2356,7 @@ rootless=%d
 	}
 
 	// Add Subscription Mounts
-	subscriptionMounts := subscriptions.MountsWithUIDGID(c.config.MountLabel, c.state.RunDir, c.runtime.config.Containers.DefaultMountsFile, c.state.Mountpoint, c.RootUID(), c.RootGID(), rootless.IsRootless(), false)
+	subscriptionMounts := subscriptions.MountsWithUIDGID(c.config.MountLabel, c.state.RunDir, c.runtime.config.Containers.DefaultMountsFile, c.state.Mountpoint, c.RootUID(), c.RootGID(), rootless.ContainersRootless(), false)
 	for _, mount := range subscriptionMounts {
 		dest := filepath.Clean(mount.Destination)
 		if _, ok := c.state.BindMounts[dest]; !ok {
@@ -2866,6 +2869,9 @@ func (c *Container) generateCurrentUserPasswdEntry() (string, int, int, error) {
 
 // Sets the HOME env. variable with precedence: existing home env. variable, execUser home
 func (c *Container) setHomeEnvIfNeeded() error {
+	if !rootfsOnHost {
+		return nil // the guest does it
+	}
 	getExecUserHome := func() (string, error) {
 		overrides := c.getUserOverrides()
 		execUser, err := lookup.GetUserGroupInfo(c.state.Mountpoint, c.config.User, overrides)
@@ -3018,6 +3024,9 @@ func (c *Container) passwdEntry(username, uid, gid, name, homeDir string) string
 // with a bind mount). This is done in cases where the container is *not*
 // read-only. In this case, the function will return nothing ("", "", nil).
 func (c *Container) generatePasswdAndGroup() (string, string, error) {
+	if !rootfsOnHost {
+		return "", "", nil // the guest does it
+	}
 	if !c.config.AddCurrentUserPasswdEntry && c.config.User == "" &&
 		len(c.config.HostUsers) == 0 && c.config.GroupEntry == "" {
 		return "", "", nil

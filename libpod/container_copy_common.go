@@ -25,6 +25,9 @@ import (
 )
 
 func (c *Container) copyFromArchive(ctx context.Context, path string, chown, noOverwriteDirNonDir bool, rename map[string]string, reader io.Reader) (func() error, error) {
+	if err := needRootfsOnHost("copying files"); err != nil {
+		return nil, err
+	}
 	var (
 		mountPoint   string
 		unmount      func()
@@ -244,6 +247,9 @@ func (c *Container) copyFromArchive(ctx context.Context, path string, chown, noO
 }
 
 func (c *Container) copyToArchive(ctx context.Context, path string, writer io.Writer) (func() error, error) {
+	if err := needRootfsOnHost("copying files"); err != nil {
+		return nil, err
+	}
 	var (
 		mountPoint string
 		unmount    func()
