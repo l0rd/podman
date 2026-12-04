@@ -127,10 +127,18 @@ func (r *KrunmonOCIRuntime) checkSupported(ctr *Container) error {
 		return errKrunNotImplemented("user namespaces")
 	case ctr.config.PreserveFDs != 0 || len(ctr.config.PreserveFD) != 0:
 		return errKrunNotImplemented("passing file descriptors to a container")
-	case len(ctr.config.NamedVolumes) != 0 || len(ctr.config.OverlayVolumes) != 0 || len(ctr.config.ImageVolumes) != 0 || len(ctr.config.ArtifactVolumes) != 0:
-		return errKrunNotImplemented("volumes")
-	case ctr.config.CreateNetNS || ctr.config.NetNsCtr != "" || ctr.HostNetwork():
-		return errKrunNotImplemented("container networks other than none")
+	case len(ctr.config.OverlayVolumes) != 0:
+		return errKrunNotImplemented("overlay volumes")
+	case len(ctr.config.ImageVolumes) != 0:
+		return errKrunNotImplemented("image volumes")
+	case len(ctr.config.ArtifactVolumes) != 0:
+		return errKrunNotImplemented("artifact volumes")
+	case ctr.config.NetNsCtr != "":
+		return errKrunNotImplemented("joining the network of another container")
+	case ctr.config.NetMode.IsPasta() || strings.HasPrefix(string(ctr.config.NetMode), "slirp4netns"):
+		return errKrunNotImplemented(fmt.Sprintf("network mode %s", ctr.config.NetMode))
+	case !ctr.config.CreateNetNS && ctr.HostNetwork():
+		return errKrunNotImplemented("the host network")
 	}
 	return nil
 }
@@ -265,8 +273,13 @@ func (r *KrunmonOCIRuntime) StartContainer(ctr *Container) error {
 	if err != nil {
 		return err
 	}
-	if err := r.writeGuestDir(ctr, guestDir, layers); err != nil {
+	plan, err := r.writeGuestDir(ctr, guestDir, layers)
+	if err != nil {
 		return fmt.Errorf("preparing the guest of container %s: %w", ctr.ID(), err)
+	}
+	disks = append(disks, plan.disks...)
+	if len(disks) > maxDisks {
+		return errKrunNotImplemented(fmt.Sprintf("more than %d layers and disk volumes", maxDisks-1))
 	}
 	kernel, err := krunDataFile(r.config, kernelFile)
 	if err != nil {
@@ -276,6 +289,13 @@ func (r *KrunmonOCIRuntime) StartContainer(ctr *Container) error {
 	if err != nil {
 		return err
 	}
+	interfaces, networks, err := r.networks(ctr)
+	if err != nil {
+		return err
+	}
+	if err := r.writeGuestConfig(guestDir, plan, interfaces); err != nil {
+		return err
+	}
 	cpus, memory := vmSize(ctr.config.Spec)
 	if err := writeJSON(r.vmConfigPath(ctr), krun.VMConfig{
 		Kernel:    kernel,
@@ -283,7 +303,8 @@ func (r *KrunmonOCIRuntime) StartContainer(ctr *Container) error {
 		CPUs:      cpus,
 		MemoryMiB: memory,
 		Disks:     disks,
-		Shares:    []krun.Share{{Tag: krun.ShareTag, Path: guestDir, ReadOnly: true}},
+		Shares:    append([]krun.Share{{Tag: krun.ShareTag, Path: guestDir, ReadOnly: true}}, plan.shares...),
+		Networks:  networks,
 	}); err != nil {
 		return err
 	}
@@ -308,6 +329,7 @@ func (r *KrunmonOCIRuntime) StartContainer(ctr *Container) error {
 		return fmt.Errorf("starting container %s: %w", ctr.ID(), err)
 	}
 	ctr.state.StartedTime = time.Now()
+	plan.volumesPrepared()
 	return nil
 }
 
@@ -365,9 +387,6 @@ func (r *KrunmonOCIRuntime) disks(ctr *Container) ([]string, []krun.Disk, error)
 		}
 	}
 	disks = append(disks, krun.Disk{ID: "upper", Path: upper})
-	if len(disks) > maxDisks {
-		return nil, nil, errKrunNotImplemented(fmt.Sprintf("images with more than %d layers", maxDisks-1))
-	}
 	return ids, disks, nil
 }
 
@@ -379,11 +398,6 @@ func (r *KrunmonOCIRuntime) readSpec(ctr *Container) (*spec.Spec, error) {
 	var s spec.Spec
 	if err := json.Unmarshal(b, &s); err != nil {
 		return nil, fmt.Errorf("parsing the spec of container %s: %w", ctr.ID(), err)
-	}
-	for _, m := range s.Mounts {
-		if isBindMount(m) && !r.ownedByLibpod(ctr, m.Source) {
-			return nil, errKrunNotImplemented(fmt.Sprintf("mounting %s on %s", m.Source, m.Destination))
-		}
 	}
 	return &s, nil
 }
@@ -400,45 +414,6 @@ func (r *KrunmonOCIRuntime) ownedByLibpod(ctr *Container, path string) bool {
 		}
 	}
 	return false
-}
-
-// writeGuestDir prepares the only directory that the guest sees. It has copies,
-// so it contains nothing that the guest does not need.
-func (r *KrunmonOCIRuntime) writeGuestDir(ctr *Container, dir string, layers []string) error {
-	s, err := r.readSpec(ctr)
-	if err != nil {
-		return err
-	}
-	if err := os.RemoveAll(dir); err != nil {
-		return err
-	}
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		return err
-	}
-	files := map[string]string{}
-	for _, m := range s.Mounts {
-		if _, ok := files[m.Source]; ok || !isBindMount(m) {
-			continue
-		}
-		name := fmt.Sprintf("file%d", len(files))
-		if err := copyForGuest(m.Source, filepath.Join(dir, name)); err != nil {
-			return err
-		}
-		files[m.Source] = name
-	}
-	if err := writeJSON(filepath.Join(dir, krun.SpecFile), s); err != nil {
-		return err
-	}
-	return writeJSON(filepath.Join(dir, krun.GuestConfigFile), krun.GuestConfig{
-		Layers:        layers,
-		Upper:         "upper",
-		User:          ctr.config.User,
-		Groups:        ctr.config.Groups,
-		Passwd:        ctr.config.Passwd == nil || *ctr.config.Passwd,
-		CreateWorkDir: ctr.config.CreateWorkingDir,
-		Files:         files,
-		Stdin:         ctr.config.Stdin,
-	})
 }
 
 // copyForGuest copies a file or directory. The modes are kept.

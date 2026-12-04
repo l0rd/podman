@@ -314,6 +314,9 @@ func (v *volumeExportReadCloser) Close() error {
 // Export volume to tar.
 // Returns a ReadCloser which points to a tar of all the volume's contents.
 func (v *Volume) Export() (io.ReadCloser, error) {
+	if v.isGuestDisk() {
+		return nil, fmt.Errorf("volume %s is a disk: %w", v.Name(), define.ErrNotImplemented)
+	}
 	v.lock.Lock()
 	err := v.mount()
 	mountPoint := v.mountPoint()
@@ -340,6 +343,9 @@ func (v *Volume) Export() (io.ReadCloser, error) {
 
 // Import a volume from a tar file, provided as an io.Reader.
 func (v *Volume) Import(r io.Reader) error {
+	if v.isGuestDisk() {
+		return fmt.Errorf("volume %s is a disk: %w", v.Name(), define.ErrNotImplemented)
+	}
 	v.lock.Lock()
 	err := v.mount()
 	mountPoint := v.mountPoint()

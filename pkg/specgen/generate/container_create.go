@@ -217,11 +217,9 @@ func MakeContainer(ctx context.Context, rt *libpod.Runtime, s *specgen.SpecGener
 	if s.NetNS.IsPrivate() || s.NetNS.IsDefault() {
 		switch {
 		case runtime.GOOS == "darwin":
-			// Networking is not implemented yet on darwin.
-			if len(s.PortMappings) > 0 {
-				return nil, nil, nil, fmt.Errorf("publishing ports on darwin: %w", define.ErrNotImplemented)
-			}
-			s.NetNS.NSMode = specgen.NoNetwork
+			// Containers run as root of their own kernel, and the
+			// network is a user-space switch, without privileges.
+			s.NetNS.NSMode = specgen.Bridge
 		case rootless.IsRootless():
 			// when we are rootless we default to default_rootless_network_cmd from containers.conf
 			conf, err := rt.GetConfigNoCopy()

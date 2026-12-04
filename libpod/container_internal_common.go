@@ -3215,6 +3215,9 @@ func (c *Container) fixVolumePermissions(v *ContainerNamedVolume) error {
 }
 
 func (c *Container) fixVolumePermissionsUnlocked(v *ContainerNamedVolume, vol *Volume) error {
+	if !rootfsOnHost {
+		return nil // the guest does it
+	}
 	// The volume may need a copy-up. Check the state.
 	if err := vol.update(); err != nil {
 		return err

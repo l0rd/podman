@@ -46,6 +46,10 @@ func (v *Volume) teardownStorage() error {
 // Volumes with options set, or a filesystem type, or a device to mount need to
 // be mounted and unmounted.
 func (v *Volume) needsMount() bool {
+	// A disk is mounted by the guest that uses it.
+	if v.isGuestDisk() {
+		return false
+	}
 	// Non-local driver always needs mount
 	if v.UsesVolumeDriver() {
 		return true

@@ -14,8 +14,8 @@ const (
 	// on each before anything else.
 	Port = 1024
 
-	// ShareTag is the tag of the virtio-fs share with the files in
-	// GuestDir.
+	// ShareTag is the tag of the virtio-fs share with the files that libpod
+	// prepares for the guest.
 	ShareTag = "krun"
 
 	// GuestConfigFile is the name of the GuestConfig in the share.
@@ -37,12 +37,13 @@ const (
 // VMConfig describes a microVM. libpod writes it and krunmon reads it when the
 // container starts.
 type VMConfig struct {
-	Kernel    string  `json:"kernel"`
-	Initramfs string  `json:"initramfs"`
-	CPUs      uint    `json:"cpus"`
-	MemoryMiB uint64  `json:"memory_mib"`
-	Disks     []Disk  `json:"disks"`
-	Shares    []Share `json:"shares"`
+	Kernel    string      `json:"kernel"`
+	Initramfs string      `json:"initramfs"`
+	CPUs      uint        `json:"cpus"`
+	MemoryMiB uint64      `json:"memory_mib"`
+	Disks     []Disk      `json:"disks"`
+	Shares    []Share     `json:"shares"`
+	Networks  []VMNetwork `json:"networks,omitempty"`
 }
 
 // Disk is a raw disk image, attached as a virtio-blk device.
@@ -52,6 +53,8 @@ type Disk struct {
 	ID       string `json:"id"`
 	Path     string `json:"path"`
 	ReadOnly bool   `json:"read_only"`
+	// Lock is whether only one VM at a time may use the disk.
+	Lock bool `json:"lock,omitempty"`
 }
 
 // Share is a directory of the host, attached as a virtio-fs device.
@@ -77,13 +80,43 @@ type GuestConfig struct {
 	Passwd bool `json:"passwd,omitempty"`
 	// CreateWorkDir is whether to create the working directory if missing.
 	CreateWorkDir bool `json:"create_workdir,omitempty"`
-	// Files maps the sources of bind mounts in the spec to paths in the
-	// share. The guest mounts a copy, so that writes are possible but never
-	// reach the host.
-	Files map[string]string `json:"files,omitempty"`
+	// Mounts says where the guest finds the source of each bind mount of
+	// the spec. The key is the source in the spec.
+	Mounts map[string]Mount `json:"mounts,omitempty"`
+	// Volumes are the named volumes that the guest prepares.
+	Volumes []Volume `json:"volumes,omitempty"`
 	// Stdin is whether the container reads standard input. If not, it gets
 	// /dev/null.
 	Stdin bool `json:"stdin,omitempty"`
+	// Interfaces are the network interfaces to configure.
+	Interfaces []Interface `json:"interfaces,omitempty"`
+}
+
+// Mount is the source of a bind mount, as the guest sees it. Exactly one of
+// File, Share and Disk is set.
+type Mount struct {
+	// File is a path in the ShareTag share. The guest mounts a copy of it,
+	// so that writes are possible but never reach the host.
+	File string `json:"file,omitempty"`
+	// Share is the tag of a virtio-fs share.
+	Share string `json:"share,omitempty"`
+	// Disk is the ID of a disk with an ext4 file system.
+	Disk string `json:"disk,omitempty"`
+	// Path is the relative path of the source in the share or disk.
+	Path string `json:"path,omitempty"`
+}
+
+// Volume is a named volume that the guest prepares before the container
+// starts, as libpod does on the host elsewhere.
+type Volume struct {
+	// Destination is that of the mount of the volume in the spec.
+	Destination string `json:"destination"`
+	// CopyUp is whether to copy what the image has at the destination into
+	// the volume, if the volume is empty.
+	CopyUp bool `json:"copy_up,omitempty"`
+	// Chown is whether to give the volume to the user of the container, if
+	// the volume is empty.
+	Chown bool `json:"chown,omitempty"`
 }
 
 // Request is a message from krunmon to the guest.
@@ -131,3 +164,62 @@ const (
 	// EventReply answers a Request.
 	EventReply = "reply"
 )
+
+// NetworkAttachRequest asks krun-net, the switch of a network, to attach a VM.
+// It is one line of JSON on its socket. krun-net answers with a
+// NetworkAttachReply and, on success, passes one end of a datagram socket pair
+// for the virtio-net device of the VM. The VM is on the network until the
+// connection is closed.
+type NetworkAttachRequest struct {
+	// Op is NetworkOpAttach or NetworkOpPing.
+	Op string `json:"op"`
+	// IP is the address of the VM.
+	IP string `json:"ip,omitempty"`
+	// Names resolve to IP on the network.
+	Names []string `json:"names,omitempty"`
+	// Ports are published on the host.
+	Ports []NetworkPort `json:"ports,omitempty"`
+}
+
+// NetworkPort is a port published on the host.
+type NetworkPort struct {
+	HostIP        string `json:"host_ip"`
+	HostPort      uint16 `json:"host_port"`
+	ContainerPort uint16 `json:"container_port"`
+	// Protocol is tcp or udp.
+	Protocol string `json:"protocol"`
+	// Range is the number of ports, from HostPort and ContainerPort on.
+	Range uint16 `json:"range"`
+}
+
+// NetworkAttachReply is the reply of krun-net.
+type NetworkAttachReply struct {
+	Error string `json:"error,omitempty"`
+}
+
+// Values of NetworkAttachRequest.Op.
+const (
+	NetworkOpAttach = "attach"
+	// NetworkOpPing checks that krun-net runs.
+	NetworkOpPing = "ping"
+)
+
+// Interface is a network interface of the guest.
+type Interface struct {
+	// MAC finds the interface in the guest.
+	MAC string `json:"mac"`
+	// Name is the name to give it.
+	Name string `json:"name"`
+	// Addresses are in CIDR notation.
+	Addresses []string `json:"addresses"`
+	Gateway   string   `json:"gateway,omitempty"`
+	MTU       int      `json:"mtu,omitempty"`
+}
+
+// VMNetwork attaches a VM to the switch of a network.
+type VMNetwork struct {
+	// Socket is that of krun-net.
+	Socket  string               `json:"socket"`
+	MAC     string               `json:"mac"`
+	Request NetworkAttachRequest `json:"request"`
+}

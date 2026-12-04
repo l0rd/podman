@@ -26,6 +26,8 @@ const (
 	runDir    = "/run/krun"
 	shareDir  = runDir + "/share"
 	filesDir  = runDir + "/files"
+	sharesDir = runDir + "/shares"
+	disksDir  = runDir + "/disks"
 	bundleDir = runDir + "/bundle"
 	hideDir   = runDir + "/hide"
 	upperDir  = "/u"

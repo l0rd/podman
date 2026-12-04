@@ -17,6 +17,10 @@ import (
 // libpod does on the host elsewhere, such as resolving the container's user.
 const rootfsOnHost = false
 
+// liveNetworkChanges is false: the network devices of a microVM are fixed when
+// it boots.
+const liveNetworkChanges = false
+
 // defaultRootUID and defaultRootGID return the host IDs of root in a container
 // without ID mappings. Files for the container are owned by the macOS user,
 // and the guest sees them as owned by root.
