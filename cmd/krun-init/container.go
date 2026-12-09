@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	securejoin "github.com/cyphar/filepath-securejoin"
@@ -29,7 +30,17 @@ type container struct {
 	pid    int
 	exited <-chan syscall.WaitStatus
 	output sync.WaitGroup // of the container, being sent to the host
+	// windows are the credit of the output of the container.
+	windows map[string]*window
+	// console is the terminal of the container, if it has one.
+	console *console
+	// config and cfg are what the container runs with, once it runs.
+	config *spec.Spec
+	cfg    *krun.GuestConfig
 }
+
+// crunRuns numbers the runs of crun, for their logs.
+var crunRuns atomic.Uint64
 
 // start runs the container process.
 func (c *container) start() error {
@@ -60,26 +71,65 @@ func (c *container) start() error {
 	if err := os.WriteFile(filepath.Join(bundleDir, "config.json"), b, 0o600); err != nil {
 		return err
 	}
+	c.config, c.cfg = &config, &cfg
 
-	files, done, err := c.openStdio(cfg.Stdin)
-	if err != nil {
-		return err
+	create := []string{"create", "--bundle", bundleDir, "--pid-file", pidFile, containerID}
+	if config.Process.Terminal {
+		if err := c.createWithTerminal(cfg.Stdin, create); err != nil {
+			return err
+		}
+	} else {
+		files, done, err := c.openStdio(cfg.Stdin)
+		if err != nil {
+			return err
+		}
+		err = c.crun(files, create...)
+		done()
+		if err != nil {
+			return err
+		}
 	}
-	err = c.crun(files, "create", "--bundle", bundleDir, "--pid-file", pidFile, containerID)
-	done()
+	c.pid, err = readPid(pidFile)
 	if err != nil {
-		return err
-	}
-	b, err = os.ReadFile(pidFile)
-	if err != nil {
-		return err
-	}
-	c.pid, err = strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil {
-		return fmt.Errorf("parsing the PID of the container: %w", err)
+		return fmt.Errorf("reading the PID of the container: %w", err)
 	}
 	c.exited = c.procs.wait(c.pid)
 	return c.crun(devNull(), "start", containerID)
+}
+
+// createWithTerminal creates the container with a terminal, which the host
+// gets as standard output and, if stdin, standard input.
+func (c *container) createWithTerminal(stdin bool, create []string) error {
+	stdout, err := dial(krun.StreamStdout)
+	if err != nil {
+		return err
+	}
+	var in *os.File
+	if stdin {
+		if in, err = dial(krun.StreamStdin); err != nil {
+			stdout.Close()
+			return err
+		}
+	}
+	master, err := c.createTerminal(filepath.Join(runDir, "console.sock"), create...)
+	if err != nil {
+		stdout.Close()
+		if in != nil {
+			in.Close()
+		}
+		return err
+	}
+	c.console.setMaster(master)
+	relayTerminal(master, stdout, in, c.windows[krun.StreamStdout], &c.output)
+	return nil
+}
+
+func readPid(path string) (int, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(b)))
 }
 
 var nullFile = sync.OnceValues(func() (*os.File, error) {
@@ -97,8 +147,8 @@ func devNull() [3]uintptr {
 
 // crun runs a crun command, and returns the error that it logs.
 func (c *container) crun(files [3]uintptr, args ...string) error {
-	log := crunLog + "." + args[0]
-	_ = os.Remove(log)
+	log := fmt.Sprintf("%s.%s.%d", crunLog, args[0], crunRuns.Add(1))
+	defer os.Remove(log)
 	argv := append([]string{crunPath, "--root", crunRoot, "--cgroup-manager", "cgroupfs", "--log", log, "--log-format", "json"}, args...)
 	status, err := c.procs.run(argv, files)
 	if err != nil {
@@ -179,14 +229,7 @@ func (c *container) openStdio(stdin bool) (files [3]uintptr, done func(), retErr
 		}
 		toClose = append(toClose, w)
 		files[i+1] = w.Fd()
-		c.output.Go(func() {
-			_, _ = io.Copy(stream, r)
-			// Keep reading if the host is gone, so that the
-			// container does not get EPIPE.
-			_, _ = io.Copy(io.Discard, r)
-			r.Close()
-			stream.Close()
-		})
+		relayOutput(r, stream, c.windows[name], &c.output)
 	}
 	return files, done, nil
 }
@@ -436,18 +479,9 @@ func copyFile(src, dst string) error {
 // resolveUser does what libpod does on the host where it can see the root
 // filesystem: it looks up the user, and sets up what depends on it.
 func resolveUser(config *spec.Spec, cfg *krun.GuestConfig) (*user.ExecUser, error) {
-	paths := map[string]string{}
-	for _, name := range []string{"/etc/passwd", "/etc/group"} {
-		path, err := securejoin.SecureJoin(rootfsDir, name)
-		if err != nil {
-			return nil, err
-		}
-		for _, m := range config.Mounts {
-			if m.Destination == name {
-				path = m.Source
-			}
-		}
-		paths[name] = path
+	paths, err := userFiles(config)
+	if err != nil {
+		return nil, err
 	}
 	execUser, err := user.GetExecUserPath(cfg.User, nil, paths["/etc/passwd"], paths["/etc/group"])
 	if err != nil {
@@ -460,6 +494,9 @@ func resolveUser(config *spec.Spec, cfg *krun.GuestConfig) (*user.ExecUser, erro
 
 	u := &config.Process.User
 	u.UID, u.GID = uint32(execUser.Uid), uint32(execUser.Gid)
+	// The host cannot look users up, and the groups that it set are those
+	// of a placeholder user: the guest sets them all.
+	u.AdditionalGids = nil
 	addGroup := func(gid int) {
 		if !slices.Contains(u.AdditionalGids, uint32(gid)) {
 			u.AdditionalGids = append(u.AdditionalGids, uint32(gid))
@@ -498,6 +535,25 @@ func resolveUser(config *spec.Spec, cfg *krun.GuestConfig) (*user.ExecUser, erro
 		}
 	}
 	return execUser, nil
+}
+
+// userFiles returns where /etc/passwd and /etc/group of the container are in
+// the guest.
+func userFiles(config *spec.Spec) (map[string]string, error) {
+	paths := map[string]string{}
+	for _, name := range []string{"/etc/passwd", "/etc/group"} {
+		path, err := securejoin.SecureJoin(rootfsDir, name)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range config.Mounts {
+			if m.Destination == name {
+				path = m.Source
+			}
+		}
+		paths[name] = path
+	}
+	return paths, nil
 }
 
 func setupWorkDir(config *spec.Spec, cfg *krun.GuestConfig, execUser *user.ExecUser) error {

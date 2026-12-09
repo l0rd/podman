@@ -69,9 +69,16 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	host := newHost(control)
+	ctr := &container{
+		procs:   newProcesses(),
+		console: &console{},
+		windows: map[string]*window{
+			krun.StreamStdout: newWindow(krun.OutputWindow),
+			krun.StreamStderr: newWindow(krun.OutputWindow),
+		},
+	}
+	host := newHost(control, ctr.console, ctr.windows)
 
-	ctr := &container{procs: newProcesses()}
 	if err := ctr.start(); err != nil {
 		// The host shows this to the user.
 		host.send(krun.Event{Event: krun.EventFailed, Error: err.Error()})

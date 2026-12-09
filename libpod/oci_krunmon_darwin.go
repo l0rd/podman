@@ -117,8 +117,6 @@ func (r *KrunmonOCIRuntime) Path() string {
 // not implemented.
 func (r *KrunmonOCIRuntime) checkSupported(ctr *Container) error {
 	switch {
-	case ctr.Terminal():
-		return errKrunNotImplemented("containers with a terminal")
 	case ctr.config.Rootfs != "":
 		return errKrunNotImplemented("containers with a root filesystem on the host")
 	case ctr.config.Pod != "":
@@ -213,6 +211,8 @@ func (r *KrunmonOCIRuntime) krunmonArgs(ctr *Container) ([]string, error) {
 		"-c", ctr.ID(),
 		"-p", pidfile,
 		"--run-dir", ctr.state.RunDir,
+		// For the control FIFO, where libpod resizes the terminal.
+		"--bundle", ctr.bundlePath(),
 		"--vm-config", r.vmConfigPath(ctr),
 		"--exit-dir", r.conmon.exitsDir,
 		"--persist-dir", persistDir,
@@ -243,6 +243,9 @@ func (r *KrunmonOCIRuntime) krunmonArgs(ctr *Container) ([]string, error) {
 		if ctr.LogRotate() {
 			args = append(args, "--log-max-files", strconv.FormatUint(uint64(max(ctr.LogMaxFiles(), 1)), 10))
 		}
+	}
+	if ctr.Terminal() {
+		args = append(args, "-t")
 	}
 	if ctr.config.Stdin {
 		args = append(args, "-i")
@@ -628,43 +631,10 @@ func (r *KrunmonOCIRuntime) HTTPAttach(_ *Container, _ *http.Request, _ http.Res
 	return errKrunNotImplemented("attaching over HTTP")
 }
 
-// AttachResize is not implemented yet.
-func (r *KrunmonOCIRuntime) AttachResize(_ *Container, _ resize.TerminalSize) error {
-	return errKrunNotImplemented("resizing a terminal")
-}
-
-var errKrunExec = errKrunNotImplemented("running commands in a container")
-
-// ExecContainer is not implemented yet.
-func (r *KrunmonOCIRuntime) ExecContainer(_ *Container, _ string, _ *ExecOptions, _ *define.AttachStreams, _ *resize.TerminalSize) (int, chan error, error) {
-	return -1, nil, errKrunExec
-}
-
-// ExecContainerHTTP is not implemented yet.
-func (r *KrunmonOCIRuntime) ExecContainerHTTP(_ *Container, _ string, _ *ExecOptions, _ *http.Request, _ http.ResponseWriter,
-	_ *HTTPAttachStreams, _ <-chan bool, _ chan<- bool, _ <-chan bool, _ *resize.TerminalSize,
-) (int, chan error, error) {
-	return -1, nil, errKrunExec
-}
-
-// ExecContainerDetached is not implemented yet.
-func (r *KrunmonOCIRuntime) ExecContainerDetached(_ *Container, _ string, _ *ExecOptions, _ bool) (int, error) {
-	return -1, errKrunExec
-}
-
-// ExecAttachResize is not implemented yet.
-func (r *KrunmonOCIRuntime) ExecAttachResize(_ *Container, _ string, _ resize.TerminalSize) error {
-	return errKrunExec
-}
-
-// ExecStopContainer is not implemented yet.
-func (r *KrunmonOCIRuntime) ExecStopContainer(_ *Container, _ string, _ uint) error {
-	return errKrunExec
-}
-
-// ExecUpdateStatus is not implemented yet.
-func (r *KrunmonOCIRuntime) ExecUpdateStatus(_ *Container, _ string) (bool, error) {
-	return false, errKrunExec
+// AttachResize resizes the terminal of a container. krunmon reads the
+// control FIFO, as conmon does.
+func (r *KrunmonOCIRuntime) AttachResize(ctr *Container, newSize resize.TerminalSize) error {
+	return r.conmon.AttachResize(ctr, newSize)
 }
 
 // CheckpointContainer is not supported.
@@ -703,11 +673,6 @@ func (r *KrunmonOCIRuntime) AttachSocketPath(ctr *Container) (string, error) {
 		return "", fmt.Errorf("must provide a valid container to get attach socket path: %w", define.ErrInvalidArg)
 	}
 	return filepath.Join(ctr.state.RunDir, krunmonAttachSocket), nil
-}
-
-// ExecAttachSocketPath is not implemented yet.
-func (r *KrunmonOCIRuntime) ExecAttachSocketPath(_ *Container, _ string) (string, error) {
-	return "", errKrunExec
 }
 
 // ExitFilePath is the path of the exit file of a container.

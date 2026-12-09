@@ -6,6 +6,8 @@
 // must be made there too.
 package krun
 
+import spec "github.com/opencontainers/runtime-spec/specs-go"
+
 const (
 	// HostCID is the vsock address of the host.
 	HostCID = 2
@@ -32,6 +34,31 @@ const (
 	StreamStdin   = "stdin"
 	StreamStdout  = "stdout"
 	StreamStderr  = "stderr"
+)
+
+// OutputWindow is how much output of a stream the guest may send that krunmon
+// did not take yet. libkrun writes what the guest sends to the sockets of the
+// host from the thread of the VM, and waits there while a socket is full, so
+// a stream that krunmon stopped reading would stop all the others. krunmon
+// always reads, and grants credit with OpCredit as it passes the output on.
+// The output of the container starts with this credit, and the one of an exec
+// session with none, until krunmon exec has the streams.
+const OutputWindow = 1 << 20
+
+// Names of the streams of an exec session. The guest opens them when krunmon
+// asks it to run a command with OpExec, and sends the name of the stream, a
+// space, the ID of the session and a newline before anything else. krunmon
+// passes them on to the krunmon exec process of the session.
+const (
+	// StreamExecControl carries a Request per line from krunmon exec,
+	// OpKill, OpResize or OpCredit, and an Event per line from the guest:
+	// EventStarted or EventFailed, and then EventExited once the output
+	// was sent.
+	StreamExecControl = "exec-control"
+	StreamExecStdin   = "exec-stdin"
+	StreamExecStdout  = "exec-stdout"
+	// StreamExecStderr is not there for a session with a terminal.
+	StreamExecStderr = "exec-stderr"
 )
 
 // VMConfig describes a microVM. libpod writes it and krunmon reads it when the
@@ -127,6 +154,20 @@ type Request struct {
 	// Signal and All are for OpKill.
 	Signal int  `json:"signal,omitempty"`
 	All    bool `json:"all,omitempty"`
+	// Height and Width are for OpResize.
+	Height uint16 `json:"height,omitempty"`
+	Width  uint16 `json:"width,omitempty"`
+	// Session, Terminal, Stdin and Config are for OpExec. Session is the
+	// ID of the exec session. Terminal is whether the command gets a
+	// terminal, and Stdin whether it reads standard input from the host.
+	Session  string      `json:"session,omitempty"`
+	Terminal bool        `json:"terminal,omitempty"`
+	Stdin    bool        `json:"stdin,omitempty"`
+	Config   *ExecConfig `json:"config,omitempty"`
+	// Stream and Bytes are for OpCredit. Stream is StreamStdout or
+	// StreamStderr, of the container or of the exec session.
+	Stream string `json:"stream,omitempty"`
+	Bytes  int64  `json:"bytes,omitempty"`
 }
 
 // Values of Request.Op.
@@ -137,7 +178,32 @@ const (
 	// OpPowerOff tells the guest, after EventExited, that all output was
 	// read and that it may power off.
 	OpPowerOff = "poweroff"
+	// OpResize sets the size of the terminal of the container or, on the
+	// control stream of an exec session, of the session. There is no
+	// reply.
+	OpResize = "resize"
+	// OpExec runs a command in the container. The guest opens the streams
+	// of the session, and then answers with an EventReply.
+	OpExec = "exec"
+	// OpCredit grants credit for output: krunmon took Bytes more of the
+	// stream. There is no reply.
+	OpCredit = "credit"
 )
+
+// ExecConfig is a command to run in a running container. libpod writes it,
+// and krunmon passes it on to the guest as it is, but for the initial size of
+// the terminal, which it sets in Process.ConsoleSize.
+type ExecConfig struct {
+	// Process is the process to run. The guest sets its user, groups and
+	// capabilities, which depend on the user, which only the guest can
+	// look up.
+	Process spec.Process `json:"process"`
+	// User is the user to run as, in the form that --user takes. Empty
+	// means root.
+	User string `json:"user,omitempty"`
+	// Privileged is whether the process gets all capabilities.
+	Privileged bool `json:"privileged,omitempty"`
+}
 
 // Event is a message from the guest to krunmon.
 type Event struct {
@@ -154,12 +220,15 @@ type Event struct {
 
 // Values of Event.Event.
 const (
-	// EventStarted means that the container process runs.
+	// EventStarted means that the container process, or the command of an
+	// exec session, runs.
 	EventStarted = "started"
-	// EventFailed means that the container could not be started.
+	// EventFailed means that the container, or the command of an exec
+	// session, could not be started.
 	EventFailed = "failed"
 	// EventExited means that the container process exited, and that its
-	// file systems are unmounted. All output was sent before.
+	// file systems are unmounted, or that the command of an exec session
+	// exited. All output was sent before.
 	EventExited = "exited"
 	// EventReply answers a Request.
 	EventReply = "reply"
