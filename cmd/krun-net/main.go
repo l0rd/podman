@@ -182,8 +182,12 @@ func (s *switchServer) serve(conn *net.UnixConn) {
 		return
 	}
 	defer s.detach(a)
+	// Not closed before krunmon has it: macOS may flush a socket whose
+	// descriptor is in flight while nothing else refers to it, as its
+	// collector of descriptors that nothing can receive runs whenever a
+	// Unix socket closes, and can see one that is being received as such.
+	defer unix.Close(vmEnd)
 	reply(conn, nil, vmEnd)
-	unix.Close(vmEnd)
 	// The VM is on the network until krunmon closes the connection.
 	_, _ = r.ReadByte()
 }
